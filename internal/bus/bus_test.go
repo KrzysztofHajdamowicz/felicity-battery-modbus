@@ -157,3 +157,118 @@ func TestPollerOfflineOnline(t *testing.T) {
 		t.Errorf("bus errors on pack 2 = %d", packs[1].BusErrors)
 	}
 }
+
+// broken simulates a serial port whose device went away: every exchange fails, optionally
+// interleaved with silent (timed-out) exchanges.
+type broken struct {
+	mu     sync.Mutex
+	calls  int
+	silent func(call int) bool
+}
+
+var errEIO = errors.New("input/output error")
+
+func (b *broken) Exchange(context.Context, []byte, int) ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls++
+	if b.silent != nil && b.silent(b.calls) {
+		return nil, nil
+	}
+	return nil, errEIO
+}
+
+func (b *broken) Close() error { return nil }
+
+func onlinePacks(n int) []*felicity.Pack {
+	var packs []*felicity.Pack
+	for a := 1; a <= n; a++ {
+		p := felicity.NewPack(byte(a))
+		p.Online = true
+		packs = append(packs, p)
+	}
+	return packs
+}
+
+func runPoller(t *testing.T, pl *Poller) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- pl.Run(context.Background()) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("poller did not stop")
+		return nil
+	}
+}
+
+func TestPollerStopsOnTransportErrors(t *testing.T) {
+	tr := &broken{}
+	err := runPoller(t, &Poller{
+		Transport: tr,
+		Packs:     onlinePacks(3),
+		Intervals: Intervals{Status: time.Millisecond, Cells: time.Millisecond, Limits: time.Millisecond, Offline: time.Millisecond},
+		Gap:       time.Millisecond,
+		Log:       quiet(),
+	})
+	if !errors.Is(err, ErrTransport) || !errors.Is(err, errEIO) {
+		t.Fatalf("Run: %v", err)
+	}
+	if tr.calls != 3 {
+		t.Errorf("gave up after %d exchanges, want 3", tr.calls)
+	}
+}
+
+func TestPollerTransportErrorsMustBeConsecutive(t *testing.T) {
+	// Every third exchange times out instead of failing: never three errors in a row, so only the
+	// stall timeout ends the run.
+	tr := &broken{silent: func(call int) bool { return call%3 == 0 }}
+	start := time.Now()
+	var mu sync.Mutex
+	clock := start
+	now := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		clock = clock.Add(time.Second)
+		return clock
+	}
+	err := runPoller(t, &Poller{
+		Transport:    tr,
+		Packs:        onlinePacks(2),
+		Intervals:    Intervals{Status: time.Millisecond, Cells: time.Millisecond, Limits: time.Millisecond, Offline: time.Millisecond},
+		Gap:          time.Millisecond,
+		StallTimeout: time.Minute,
+		Now:          now,
+		Log:          quiet(),
+	})
+	if !errors.Is(err, ErrBusStalled) {
+		t.Fatalf("Run: %v", err)
+	}
+	if errors.Is(err, ErrTransport) {
+		t.Errorf("stall error should not wrap ErrTransport: %v", err)
+	}
+}
+
+func TestPollerStallTimeoutResetByAnswers(t *testing.T) {
+	tr := openReplay(t)
+	packs, err := Scan(context.Background(), tr, ScanOptions{Gap: time.Millisecond, Log: quiet()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pack 2 never answers, but packs 1 and 3 do: the bus is not stalled.
+	fl := &flaky{Transport: tr, dead: 2}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	pl := &Poller{
+		Transport:    fl,
+		Packs:        packs,
+		Intervals:    Intervals{Status: 2 * time.Millisecond, Cells: 5 * time.Millisecond, Limits: 5 * time.Millisecond, Offline: 2 * time.Millisecond},
+		Gap:          time.Millisecond,
+		StallTimeout: 50 * time.Millisecond,
+		Log:          quiet(),
+	}
+	if err := pl.Run(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run: %v", err)
+	}
+}

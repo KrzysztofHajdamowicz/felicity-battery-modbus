@@ -2,6 +2,8 @@ package bus
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -26,6 +28,12 @@ type Poller struct {
 	Gap time.Duration
 	// OfflineAfter is the number of consecutive failed status reads that mark a pack offline.
 	OfflineAfter int
+	// MaxTransportErrors is the number of consecutive transport errors (ErrTransport, the serial
+	// port itself failing) after which Run gives up and returns an error. Default 3.
+	MaxTransportErrors int
+	// StallTimeout makes Run return ErrBusStalled when no pack has answered for this long.
+	// 0 disables the check.
+	StallTimeout time.Duration
 	// OnUpdate is called after every successful block read, and whenever Online changes.
 	OnUpdate func(p *felicity.Pack, block felicity.Block, onlineChanged bool)
 	Log      *slog.Logger
@@ -33,6 +41,9 @@ type Poller struct {
 	// Now is overridable for tests.
 	Now func() time.Time
 }
+
+// ErrBusStalled is returned by Run when no pack has answered for Poller.StallTimeout.
+var ErrBusStalled = errors.New("no pack has answered")
 
 type job struct {
 	pack  *felicity.Pack
@@ -50,7 +61,11 @@ func (pl *Poller) Run(ctx context.Context) error {
 	if pl.OfflineAfter <= 0 {
 		pl.OfflineAfter = 5
 	}
+	if pl.MaxTransportErrors <= 0 {
+		pl.MaxTransportErrors = 3
+	}
 	failures := map[*felicity.Pack]int{}
+	transportErrors := 0
 
 	// Build the job table. Offline packs and never-initialised packs still get the regular blocks.
 	var jobs []*job
@@ -69,6 +84,7 @@ func (pl *Poller) Run(ctx context.Context) error {
 	for _, j := range jobs {
 		j.due = t0.Add(pl.interval(j, true))
 	}
+	lastOK := t0
 
 	for {
 		next := jobs[0]
@@ -84,6 +100,19 @@ func (pl *Poller) Run(ctx context.Context) error {
 		_, err := ReadBlock(ctx, pl.Transport, p, next.block)
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if errors.Is(err, ErrTransport) {
+			transportErrors++
+			if transportErrors >= pl.MaxTransportErrors {
+				return fmt.Errorf("serial port failed %d times in a row: %w", transportErrors, err)
+			}
+		} else {
+			transportErrors = 0
+		}
+		if err == nil {
+			lastOK = now()
+		} else if pl.StallTimeout > 0 && now().Sub(lastOK) >= pl.StallTimeout {
+			return fmt.Errorf("%w for %s", ErrBusStalled, now().Sub(lastOK).Round(time.Second))
 		}
 		onlineChanged := false
 		if err != nil {
@@ -105,7 +134,7 @@ func (pl *Poller) Run(ctx context.Context) error {
 			if !p.Online && p.Complete() {
 				p.Online = true
 				onlineChanged = true
-				log.Info("pack online", "address", p.Address)
+				log.Warn("pack online", "address", p.Address)
 			}
 		}
 		if (err == nil || onlineChanged) && pl.OnUpdate != nil {

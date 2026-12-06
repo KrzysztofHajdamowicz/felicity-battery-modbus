@@ -3,6 +3,8 @@ Description=felicityd - Felicity Solar battery RS485 to MQTT bridge (Home Assist
 Documentation=https://github.com/KrzysztofHajdamowicz/felicity-battery-modbus
 After=network-online.target
 Wants=network-online.target
+# felicityd exits when the USB-RS485 adapter disappears; keep restarting it however long that lasts.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

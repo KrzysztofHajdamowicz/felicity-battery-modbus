@@ -49,7 +49,7 @@ func run(scan, dryRun bool, replay string) error {
 	if err != nil {
 		return err
 	}
-	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	log := slog.New(newLogHandler(os.Stdout, cfg.LogLevel, os.Getenv("JOURNAL_STREAM") != ""))
 	slog.SetDefault(log)
 	log.Info("felicityd starting", "version", version)
 	bus.AcceptTruncatedCRC = cfg.AcceptTruncatedCRC
@@ -137,6 +137,7 @@ func run(scan, dryRun bool, replay string) error {
 		},
 		Gap:          gap,
 		OfflineAfter: cfg.OfflineAfter,
+		StallTimeout: cfg.StallTimeout,
 		OnUpdate:     pub.onUpdate,
 		Log:          log,
 	}
@@ -146,6 +147,9 @@ func run(scan, dryRun bool, replay string) error {
 		log.Info("shutting down")
 		return nil
 	}
+	// The serial port died (USB adapter re-enumerated) or the bus went silent. Exit non-zero so
+	// systemd restarts us: that reopens the port by its by-id path and rescans the packs. main()
+	// logs the error.
 	return err
 }
 

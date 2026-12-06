@@ -112,7 +112,7 @@ important ones:
 | Variable | Default | Meaning |
 |---|---|---|
 | `FELICITYD_SERIAL_PORT` | `/dev/ttyUSB0` | USB‑RS485 adapter (prefer `/dev/serial/by-id/...`) |
-| `FELICITYD_PACK_ADDRESSES` | *(enumerate)* | e.g. `1,2,3` to skip enumeration |
+| `FELICITYD_PACK_ADDRESSES` | *(enumerate)* | e.g. `1,2,3` to skip enumeration; recommended, so a pack that is quiet at start-up is still polled |
 | `FELICITYD_MQTT_HOST` / `_PORT` | – / `1883` (`8883` with TLS) | broker; **host is required** |
 | `FELICITYD_MQTT_TLS`, `_TLS_INSECURE`, `_CA_FILE` | `false` | TLS settings |
 | `FELICITYD_MQTT_USERNAME` / `_PASSWORD` | – | credentials |
@@ -120,6 +120,7 @@ important ones:
 | `FELICITYD_HA_DISCOVERY` / `_PREFIX` | `true` / `homeassistant` | publish discovery under `homeassistant/device/<id>/config` |
 | `FELICITYD_SYSTEM_ID`, `_DEVICE_NAME`, `_PACK_MODEL` | `felicity`, `Felicity Battery`, `FLB48314TG1` | identifiers and names in Home Assistant |
 | `FELICITYD_STATUS_INTERVAL`, `_CELLS_INTERVAL`, `_LIMITS_INTERVAL` | `5s`, `30s`, `60s` | polling periods per pack |
+| `FELICITYD_STALL_TIMEOUT` | `5m` | exit (systemd restarts the daemon) when no pack has answered this long; `0` disables |
 | `FELICITYD_ACCEPT_TRUNCATED_CRC` | `false` | also accept frames missing the last CRC byte (8‑bit check) |
 
 ### Home Assistant entities
