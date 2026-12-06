@@ -53,3 +53,18 @@ func TestErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestStallTimeout(t *testing.T) {
+	for in, want := range map[string]time.Duration{"": 5 * time.Minute, "0": 0, "90s": 90 * time.Second} {
+		c, err := Load(env(map[string]string{"STALL_TIMEOUT": in}))
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if c.StallTimeout != want {
+			t.Errorf("%q: got %s, want %s", in, c.StallTimeout, want)
+		}
+	}
+	if _, err := Load(env(map[string]string{"STALL_TIMEOUT": "-1s"})); err == nil {
+		t.Error("negative stall timeout should be rejected")
+	}
+}

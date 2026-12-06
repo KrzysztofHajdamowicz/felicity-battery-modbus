@@ -25,6 +25,9 @@ type Config struct {
 	BusGap          time.Duration
 	BusTimeout      time.Duration
 	OfflineAfter    int
+	// StallTimeout makes felicityd exit (for systemd to restart it) when no pack has answered for
+	// this long. 0 disables it.
+	StallTimeout time.Duration
 
 	AcceptTruncatedCRC bool
 
@@ -71,6 +74,13 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		return d
 	}
+	// durOff is dur, but "0" is accepted and means "disabled".
+	durOff := func(key string, def time.Duration) time.Duration {
+		if v := str(key, ""); v == "0" {
+			return 0
+		}
+		return dur(key, def)
+	}
 	boolean := func(key string, def bool) bool {
 		v := str(key, "")
 		if v == "" {
@@ -112,6 +122,7 @@ func Load(getenv func(string) string) (Config, error) {
 		BusGap:          dur("BUS_GAP", 200*time.Millisecond),
 		BusTimeout:      dur("BUS_TIMEOUT", 500*time.Millisecond),
 		OfflineAfter:    integer("OFFLINE_AFTER", 5, 1, 1000),
+		StallTimeout:    durOff("STALL_TIMEOUT", 5*time.Minute),
 
 		AcceptTruncatedCRC: boolean("ACCEPT_TRUNCATED_CRC", false),
 

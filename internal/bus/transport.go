@@ -27,6 +27,10 @@ var (
 	ErrCountMismatch   = errors.New("response register count differs from request")
 )
 
+// ErrTransport wraps errors from the Transport itself (as opposed to a silent pack or a garbled
+// frame): the serial port failed, typically because the USB adapter went away.
+var ErrTransport = errors.New("transport error")
+
 // AcceptTruncatedCRC enables the weaker (8-bit) repair of frames missing their last CRC byte,
 // see modbus.RecoverOptions. Set once at start-up from the configuration.
 var AcceptTruncatedCRC bool
@@ -50,7 +54,10 @@ func ReadRegisters(ctx context.Context, t Transport, addr byte, start, count uin
 	expLen := modbus.ExpectedResponseLength(int(count))
 	raw, err := t.Exchange(ctx, req, expLen)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrTransport, err)
 	}
 	resp, err := modbus.ParseResponse(raw)
 	if err != nil {
